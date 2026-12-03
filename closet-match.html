@@ -46,7 +46,13 @@ button.btn{cursor:pointer;font-weight:700;padding:10px 16px}
 button.btn.go{background:var(--pink);color:#1D1B3A;border:3px solid #1D1B3A;box-shadow:4px 4px 0 #1D1B3A}
 button.btn.go:active{transform:translate(3px,3px);box-shadow:1px 1px 0 #1D1B3A}
 :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
-.look{display:grid;grid-template-columns:minmax(0,200px) 1fr;gap:16px}
+.look{display:grid;grid-template-columns:minmax(0,320px) 1fr;gap:16px}
+.stage{position:relative;border:3px solid var(--line);overflow:hidden;touch-action:none;background:#ddd}
+.stage>img:first-child{width:100%;display:block}
+.ov{position:absolute;transform:translate(-50%,-50%);cursor:grab;touch-action:none;user-select:none;-webkit-user-drag:none;height:auto}
+.ov.sel{outline:2px dashed var(--pink)}
+.ctl{display:flex;flex-direction:column;gap:6px;margin-top:8px;font-size:.9rem}
+.ctl input[type=range]{width:100%;accent-color:var(--pink)}
 .pieces{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
 .pieces figure{margin:0;border:3px solid var(--line)}
 .pieces img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
@@ -98,7 +104,7 @@ button.btn.go:active{transform:translate(3px,3px);box-shadow:1px 1px 0 #1D1B3A}
 
 <section>
 <h2>3. Outfit ideas</h2>
-<p class="sub">Matches are scored on color: neutrals, similar tones and complementary pops.</p>
+<p class="sub">Matches are scored on color. Drag pieces on your photo to line them up. Clothing photos on a plain background work best.</p>
 <div class="panel" id="lookPanel"><p class="empty">Add at least a top and a bottom (or a dress) to get outfits.</p></div>
 </section>
 
@@ -150,7 +156,7 @@ $('meFile').addEventListener('change',function(e){var f=e.target.files[0];if(!f)
 
 $('clothesFile').addEventListener('change',function(e){
  Promise.all(Array.prototype.map.call(e.target.files,function(f){return load(f,500).then(function(o){
-  items.push({id:++uid,src:o.src,cat:guess(f.name),rgb:avg(o.cv)})})})).then(function(){e.target.value='';pick=0;renderAll()})});
+  items.push({id:++uid,src:o.src,cut:cutout(o.cv),cutOn:true,pos:null,cat:guess(f.name),rgb:avg(o.cv)})})})).then(function(){e.target.value='';pick=0;renderAll()})});
 
 function renderCloset(){var g=$('closet');g.innerHTML='';$('closetEmpty').style.display=items.length?'none':'block';
  items.forEach(function(it){var d=document.createElement('div');d.className='item';
@@ -159,7 +165,7 @@ function renderCloset(){var g=$('closet');g.innerHTML='';$('closetEmpty').style.
   var c=document.createElement('div');c.innerHTML='<span class="sw"></span>'+cname(it.rgb);c.firstChild.style.background='rgb('+it.rgb+')';
   var s=document.createElement('select');s.setAttribute('aria-label','Category');
   CATS.forEach(function(k){var o=document.createElement('option');o.textContent=k;if(k===it.cat)o.selected=true;s.appendChild(o)});
-  s.onchange=function(){it.cat=s.value;pick=0;renderAll()};
+  s.onchange=function(){it.cat=s.value;it.pos=null;pick=0;renderAll()};
   var x=document.createElement('button');x.className='x';x.textContent='×';x.setAttribute('aria-label','Remove item');
   x.onclick=function(){items=items.filter(function(q){return q!==it});pick=0;renderAll()};
   m.appendChild(c);m.appendChild(s);d.appendChild(x);d.appendChild(m);g.appendChild(d)})}
@@ -173,12 +179,37 @@ function buildLooks(){var L=[],tops=by('Top'),bots=by('Bottom'),dr=by('Dress'),s
    L.push({parts:p,score:n?Math.round(t/n):80})})})});
  L.sort(function(a,b){return b.score-a.score});return L}
 
+function cutout(cv){var w=cv.width,h=cv.height,c=document.createElement('canvas');c.width=w;c.height=h;var x=c.getContext('2d');x.drawImage(cv,0,0);
+ var id=x.getImageData(0,0,w,h),d=id.data,cs=[0,w-1,(h-1)*w,h*w-1],b=[0,1,2].map(function(k){return cs.reduce(function(s,i){return s+d[i*4+k]},0)/4}),seen=new Uint8Array(w*h),st=[],i;
+ function ok(i){var r=d[i*4]-b[0],g=d[i*4+1]-b[1],q=d[i*4+2]-b[2];return r*r+g*g+q*q<3600}
+ function push(i){if(!seen[i]&&ok(i)){seen[i]=1;st.push(i)}}
+ for(i=0;i<w;i++){push(i);push((h-1)*w+i)}for(i=0;i<h;i++){push(i*w);push(i*w+w-1)}
+ while(st.length){var j=st.pop(),cx=j%w;d[j*4+3]=0;if(cx>0)push(j-1);if(cx<w-1)push(j+1);if(j>=w)push(j-w);if(j<w*(h-1))push(j+w)}
+ x.putImageData(id,0,0);return c.toDataURL('image/png')}
+
+var DEF={Top:[50,36,46],Bottom:[50,64,42],Dress:[50,52,46],Shoes:[50,92,34],Jacket:[50,38,56]},Z={Bottom:1,Dress:1,Shoes:1,Top:2,Jacket:3},sel=null;
+function stage(parts){var wrap=document.createElement('div');
+ if(!me){wrap.innerHTML='<div class="ph">Add your photo in step 1</div>';return wrap}
+ var st=document.createElement('div');st.className='stage';var bg=document.createElement('img');bg.src=me;bg.alt='You';st.appendChild(bg);
+ var ctl=document.createElement('div'),ovs={},drag=null;ctl.className='ctl';
+ if(parts.indexOf(sel)<0)sel=parts[0];
+ function place(p){var o=ovs[p.id];o.style.left=p.pos[0]+'%';o.style.top=p.pos[1]+'%';o.style.width=p.pos[2]+'%';o.style.zIndex=Z[p.cat]}
+ function mark(){parts.forEach(function(p){ovs[p.id].classList.toggle('sel',p===sel)})}
+ function updateCtl(){ctl.innerHTML='';var a=document.createElement('label');a.textContent='Size: '+sel.cat;var r=document.createElement('input');r.type='range';r.min=15;r.max=95;r.value=sel.pos[2];r.oninput=function(){sel.pos[2]=+r.value;place(sel)};a.appendChild(r);
+  var b=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.checked=sel.cutOn;cb.onchange=function(){sel.cutOn=cb.checked;ovs[sel.id].src=sel.cutOn?sel.cut:sel.src};b.appendChild(cb);b.appendChild(document.createTextNode(' Remove background'));ctl.appendChild(a);ctl.appendChild(b)}
+ parts.forEach(function(p){if(!p.pos)p.pos=DEF[p.cat].slice();
+  var o=document.createElement('img');o.className='ov';o.alt=p.cat;o.draggable=false;o.src=p.cutOn?p.cut:p.src;ovs[p.id]=o;st.appendChild(o);place(p);
+  o.onpointerdown=function(e){e.preventDefault();sel=p;drag=o;o.setPointerCapture(e.pointerId);mark();updateCtl()};
+  o.onpointermove=function(e){if(drag!==o)return;var r=st.getBoundingClientRect();p.pos[0]=Math.max(0,Math.min(100,(e.clientX-r.left)/r.width*100));p.pos[1]=Math.max(0,Math.min(100,(e.clientY-r.top)/r.height*100));place(p)};
+  o.onpointerup=o.onpointercancel=function(){drag=null}});
+ mark();updateCtl();wrap.appendChild(st);wrap.appendChild(ctl);return wrap}
+
 function renderLook(){var P=$('lookPanel');rank=buildLooks();
  if(!rank.length){P.innerHTML='<p class="empty">Add at least a top and a bottom (or a dress) to get outfits.</p>';return}
  var L=rank[pick%rank.length],cols=L.parts.map(function(p){return cname(p.rgb)});
  var why=L.score>=88?'Strong contrast that still works: '+cols.join(' + ')+'.':L.score>=78?'Easy, wearable combo: '+cols.join(' + ')+'.':'A bolder mix: '+cols.join(' + ')+'. Add a neutral piece to calm it down.';
  P.innerHTML='';var w=document.createElement('div');w.className='look';
- var l=document.createElement('div');if(me){var im=document.createElement('img');im.src=me;im.alt='You';im.style.cssText='width:100%;aspect-ratio:3/4;object-fit:cover;border:3px solid var(--line)';l.appendChild(im)}else{l.innerHTML='<div class="ph">Add your photo in step 1</div>'}
+ var l=stage(L.parts);
  var r=document.createElement('div');
  r.innerHTML='<div class="score">'+L.score+'%</div><p>'+why+'</p><div class="pieces"></div><div class="row"><button class="btn go" id="shuf">Next outfit</button><span class="empty">Look '+((pick%rank.length)+1)+' of '+rank.length+'</span></div>';
  var pc=r.querySelector('.pieces');L.parts.forEach(function(p){var f=document.createElement('figure');f.innerHTML='<img alt=""><figcaption>'+p.cat+'</figcaption>';f.querySelector('img').src=p.src;pc.appendChild(f)});
